@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DICOM Inspector</title>
+<style>
+  :root {
+    --bg:        #0f1117;
+    --surface:   #1a1d27;
+    --surface2:  #222638;
+    --border:    #2e3250;
+    --accent:    #4f8ef7;
+    --accent2:   #7c5cf7;
+    --green:     #3ecf8e;
+    --yellow:    #f5a623;
+    --red:       #e05252;
+    --text:      #e2e6f0;
+    --muted:     #7b82a0;
+    --mono:      'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 14px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-shrink: 0;
+  }
+  .logo { font-size: 18px; font-weight: 700; color: var(--accent); letter-spacing: -0.5px; }
+  .logo span { color: var(--muted); font-weight: 400; }
+  .stats-bar { display: flex; gap: 20px; margin-left: auto; align-items: center; }
+  .stat { color: var(--muted); font-size: 13px; }
+  .stat strong { color: var(--text); }
+  .config-badge {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color 0.2s;
+  }
+  .config-badge:hover { border-color: var(--accent); color: var(--text); }
+  .config-badge .ae { color: var(--accent); font-family: var(--mono); font-weight: 600; }
+  .config-badge .port { color: var(--green); font-family: var(--mono); }
+
+  /* ── Main layout ── */
+  .main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* ── File list panel ── */
+  .file-panel {
+    width: 380px;
+    min-width: 280px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .panel-toolbar {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .search {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 6px 12px;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .search:focus { border-color: var(--accent); }
+  .search::placeholder { color: var(--muted); }
+  .refresh-btn {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s;
+  }
+  .refresh-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  .file-list {
+    overflow-y: auto;
+    flex: 1;
+    padding: 8px;
+  }
+  .file-item {
+    padding: 10px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    margin-bottom: 4px;
+    border: 1px solid transparent;
+    transition: all 0.15s;
+  }
+  .file-item:hover { background: var(--surface); border-color: var(--border); }
+  .file-item.active { background: var(--surface2); border-color: var(--accent); }
+  .file-item.error-file { opacity: 0.6; }
+
+  .file-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .file-modality {
+    background: var(--accent2);
+    color: white;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 5px;
+    letter-spacing: 0.5px;
+    min-width: 32px;
+    text-align: center;
+  }
+  .file-modality.MG { background: #e0528a; }
+  .file-modality.CT { background: #3ecf8e; color: #0f1117; }
+  .file-modality.MR { background: #4f8ef7; }
+  .file-modality.US { background: #f5a623; color: #0f1117; }
+  .file-modality.CR, .file-modality.DX { background: #7c5cf7; }
+  .file-modality.PT { background: #e05252; }
+  .file-time { color: var(--muted); font-size: 11px; }
+  .file-patient { font-weight: 600; font-size: 13px; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-desc { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-size { color: var(--muted); font-size: 11px; }
+
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    gap: 12px;
+    padding: 40px;
+    text-align: center;
+  }
+  .empty-icon { font-size: 48px; }
+  .empty-title { font-size: 16px; font-weight: 600; color: var(--text); }
+
+  /* ── Detail panel ── */
+  .detail-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .detail-header {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .detail-title { font-size: 15px; font-weight: 600; margin-bottom: 6px; font-family: var(--mono); }
+  .detail-meta { display: flex; gap: 16px; flex-wrap: wrap; }
+  .meta-chip {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .meta-chip strong { color: var(--text); }
+
+  .tag-toolbar {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .tag-search {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 6px 12px;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s;
+    font-family: var(--mono);
+  }
+  .tag-search:focus { border-color: var(--accent2); }
+  .tag-search::placeholder { color: var(--muted); font-family: -apple-system, sans-serif; }
+  .group-toggle {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: all 0.2s;
+  }
+  .group-toggle.active { border-color: var(--accent2); color: var(--accent2); background: rgba(124,92,247,0.1); }
+
+  .tag-table-wrap {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 16px;
+  }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  thead th {
+    text-align: left;
+    padding: 8px 10px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 1;
+  }
+  tbody tr { border-bottom: 1px solid rgba(46,50,80,0.5); transition: background 0.1s; }
+  tbody tr:hover { background: rgba(255,255,255,0.02); }
+  tbody tr.file-meta-row td:first-child { border-left: 2px solid var(--accent2); }
+  td { padding: 5px 10px; vertical-align: top; }
+  .td-tag { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+  .td-name { color: var(--text); font-weight: 500; }
+  .td-vr {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    background: rgba(79,142,247,0.1);
+    border-radius: 4px;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+  .td-value {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--green);
+    word-break: break-all;
+    max-width: 400px;
+  }
+  .td-value.binary { color: var(--muted); font-style: italic; }
+  .td-value.seq { color: var(--yellow); }
+
+  .seq-item {
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    margin: 2px 0;
+    font-size: 11px;
+  }
+  .seq-sub { display: flex; gap: 8px; margin-bottom: 2px; }
+  .seq-sub .td-tag { font-size: 11px; }
+  .seq-sub .td-value { font-size: 11px; color: var(--yellow); }
+
+  /* ── No selection state ── */
+  .no-selection {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    gap: 12px;
+    text-align: center;
+    padding: 40px;
+  }
+  .no-selection-icon { font-size: 56px; }
+  .no-selection-title { font-size: 18px; font-weight: 600; color: var(--text); }
+
+  /* ── Config modal ── */
+  .modal-overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100;
+    display: none;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px;
+    width: 440px;
+    max-width: 95vw;
+  }
+  .modal h2 { font-size: 16px; margin-bottom: 20px; }
+  .modal label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .modal input {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 9px 14px;
+    font-size: 14px;
+    font-family: var(--mono);
+    outline: none;
+    margin-bottom: 16px;
+    transition: border-color 0.2s;
+  }
+  .modal input:focus { border-color: var(--accent); }
+  .modal-info {
+    background: rgba(79,142,247,0.08);
+    border: 1px solid rgba(79,142,247,0.2);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 20px;
+    line-height: 1.5;
+  }
+  .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+  .btn {
+    padding: 8px 18px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.2s;
+  }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
+  .btn.primary:hover { background: #3a7de8; }
+
+  /* ── Scrollbars ── */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+  /* ── Live indicator ── */
+  .live-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    animation: pulse 2s infinite;
+    display: inline-block;
+    margin-right: 6px;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header>
+  <div class="logo">DICOM <span>Inspector</span></div>
+  <div id="configBadge" class="config-badge" onclick="openConfig()">
+    <span class="ae" id="headerAe">INSPECTOR</span>
+    <span style="color:var(--border)"> : </span>
+    <span class="port" id="headerPort">11112</span>
+  </div>
+  <div class="stats-bar">
+    <span class="stat"><span class="live-dot"></span>Live</span>
+    <span class="stat" id="statFiles"><strong>—</strong> files</span>
+    <span class="stat" id="statSize"><strong>—</strong></span>
+  </div>
+</header>
+
+<!-- Main -->
+<div class="main">
+
+  <!-- File list -->
+  <div class="file-panel">
+    <div class="panel-toolbar">
+      <input class="search" id="searchInput" type="text" placeholder="Search patient, modality…" oninput="filterFiles()">
+      <button class="refresh-btn" onclick="loadFiles()" title="Refresh">⟳</button>
+    </div>
+    <div class="file-list" id="fileList">
+      <div class="empty-state">
+        <div class="empty-icon">📡</div>
+        <div class="empty-title">Waiting for DICOM files</div>
+        <div>Send a C-STORE to this machine and files will appear here automatically.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Detail panel -->
+  <div class="detail-panel" id="detailPanel">
+    <div class="no-selection" id="noSelection">
+      <div class="no-selection-icon">🔬</div>
+      <div class="no-selection-title">Select a file to inspect</div>
+      <div style="color:var(--muted)">Click any file on the left to view its DICOM tags</div>
+    </div>
+    <div id="tagView" style="display:none; flex:1; flex-direction:column; overflow:hidden;">
+      <div class="detail-header">
+        <div class="detail-title" id="detailFilename"></div>
+        <div class="detail-meta" id="detailMeta"></div>
+      </div>
+      <div class="tag-toolbar">
+        <input class="tag-search" id="tagSearch" type="text" placeholder="Filter tags — name, tag number, or value…" oninput="filterTags()">
+        <button class="group-toggle" id="metaToggle" onclick="toggleFileMeta()">File Meta</button>
+      </div>
+      <div class="tag-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:120px">Tag</th>
+              <th style="width:36px">VR</th>
+              <th>Name</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody id="tagBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Config modal -->
+<div class="modal-overlay" id="configModal">
+  <div class="modal">
+    <h2>⚙️ Receiver Configuration</h2>
+    <div class="modal-info">
+      These settings are read from environment variables or command-line args when
+      starting <code>receiver.py</code>. Changing them here shows current values only —
+      restart the receiver with updated flags to apply changes.
+    </div>
+    <label>AE Title</label>
+    <input id="cfgAe" type="text" placeholder="INSPECTOR" readonly>
+    <label>DICOM Listen Port</label>
+    <input id="cfgPort" type="number" placeholder="11112" readonly>
+    <label>Storage Path</label>
+    <input id="cfgStorage" type="text" placeholder="./received" readonly>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeConfig()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let allFiles   = [];
+let allTags    = [];
+let showMeta   = true;
+let activeFile = null;
+
+// ── Auto-refresh every 5s ─────────────────────────────────────────────────────
+loadFiles();
+loadConfig();
+setInterval(loadFiles, 5000);
+
+async function loadFiles() {
+  try {
+    const r = await fetch('/api/files');
+    allFiles = await r.json();
+    renderFileList(allFiles);
+    updateStats();
+  } catch(e) { console.warn('loadFiles error', e); }
+}
+
+async function loadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    const c = await r.json();
+    document.getElementById('headerAe').textContent   = c.ae_title;
+    document.getElementById('headerPort').textContent = c.listen_port;
+    document.getElementById('cfgAe').value      = c.ae_title;
+    document.getElementById('cfgPort').value    = c.listen_port;
+    document.getElementById('cfgStorage').value = c.storage_path;
+  } catch(e) {}
+}
+
+async function updateStats() {
+  try {
+    const r = await fetch('/api/stats');
+    const s = await r.json();
+    document.getElementById('statFiles').innerHTML =
+      `<strong>${s.total_files.toLocaleString()}</strong> files`;
+    document.getElementById('statSize').innerHTML =
+      `<strong>${formatBytes(s.total_bytes)}</strong>`;
+  } catch(e) {}
+}
+
+// ── File list rendering ───────────────────────────────────────────────────────
+
+function filterFiles() {
+  const q = document.getElementById('searchInput').value.toLowerCase();
+  if (!q) { renderFileList(allFiles); return; }
+  renderFileList(allFiles.filter(f =>
+    (f.patient_name || '').toLowerCase().includes(q) ||
+    (f.patient_id   || '').toLowerCase().includes(q) ||
+    (f.modality     || '').toLowerCase().includes(q) ||
+    (f.study_desc   || '').toLowerCase().includes(q) ||
+    (f.path         || '').toLowerCase().includes(q)
+  ));
+}
+
+function renderFileList(files) {
+  const el = document.getElementById('fileList');
+  if (files.length === 0) {
+    el.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">📡</div>
+        <div class="empty-title">No files yet</div>
+        <div>Send a C-STORE to <strong>${document.getElementById('headerAe').textContent}</strong>
+        on port <strong>${document.getElementById('headerPort').textContent}</strong></div>
+      </div>`;
+    return;
+  }
+  el.innerHTML = files.map(f => {
+    const mod     = f.modality || '??';
+    const name    = f.patient_name || 'Unknown Patient';
+    const desc    = f.study_desc || f.series_desc || f.path.split('/').pop();
+    const time    = f.modified ? new Date(f.modified).toLocaleTimeString() : '';
+    const size    = formatBytes(f.size_bytes);
+    const active  = activeFile === f.path ? ' active' : '';
+    const errCls  = f.error ? ' error-file' : '';
+    return `
+      <div class="file-item${active}${errCls}" onclick="selectFile('${f.path.replace(/'/g,"\\'")}')">
+        <div class="file-header">
+          <span class="file-modality ${mod}">${mod}</span>
+          <span class="file-time">${time}</span>
+        </div>
+        <div class="file-patient">${escHtml(name)}</div>
+        <div class="file-desc">${escHtml(desc)} <span class="file-size">&middot; ${size}</span></div>
+      </div>`;
+  }).join('');
+}
+
+// ── Tag detail ────────────────────────────────────────────────────────────────
+
+async function selectFile(path) {
+  activeFile = path;
+  renderFileList(allFiles.filter(f =>
+    document.getElementById('searchInput').value
+      ? f.path.toLowerCase().includes(document.getElementById('searchInput').value.toLowerCase())
+      : true
+  ));
+
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(path));
+    if (!r.ok) throw new Error(await r.text());
+    const data = await r.json();
+    allTags = data.tags;
+    renderTagDetail(data.summary, data.tags);
+  } catch(e) {
+    console.error(e);
+  }
+}
+
+function renderTagDetail(summary, tags) {
+  document.getElementById('noSelection').style.display = 'none';
+  const tagView = document.getElementById('tagView');
+  tagView.style.display = 'flex';
+
+  // Header
+  document.getElementById('detailFilename').textContent = summary.path;
+  const meta = document.getElementById('detailMeta');
+  meta.innerHTML = [
+    summary.patient_name && chip('Patient', summary.patient_name),
+    summary.patient_id   && chip('ID',      summary.patient_id),
+    summary.modality     && chip('Modality', summary.modality),
+    summary.study_date   && chip('Date',    formatDate(summary.study_date)),
+    summary.rows         && chip('Size',    `${summary.rows}×${summary.columns}`),
+    chip('File', formatBytes(summary.size_bytes)),
+    summary.transfer_syntax && chip('Transfer Syntax', summary.transfer_syntax.split('.').pop()),
+  ].filter(Boolean).join('');
+
+  // Reset tag filter
+  document.getElementById('tagSearch').value = '';
+  renderTags(tags);
+}
+
+function filterTags() {
+  const q = document.getElementById('tagSearch').value.toLowerCase();
+  if (!q) { renderTags(allTags); return; }
+  renderTags(allTags.filter(t =>
+    (t.name  || '').toLowerCase().includes(q) ||
+    (t.tag   || '').toLowerCase().includes(q) ||
+    (String(t.value) || '').toLowerCase().includes(q)
+  ));
+}
+
+function toggleFileMeta() {
+  showMeta = !showMeta;
+  const btn = document.getElementById('metaToggle');
+  btn.classList.toggle('active', showMeta);
+  renderTags(allTags.filter(t =>
+    document.getElementById('tagSearch').value
+      ? (t.name||'').toLowerCase().includes(document.getElementById('tagSearch').value.toLowerCase())
+        || (t.tag||'').toLowerCase().includes(document.getElementById('tagSearch').value.toLowerCase())
+      : true
+  ));
+}
+
+function renderTags(tags) {
+  const tbody = document.getElementById('tagBody');
+  const filtered = showMeta ? tags : tags.filter(t => t.group !== 'File Meta');
+  tbody.innerHTML = filtered.map(t => renderTagRow(t)).join('');
+}
+
+function renderTagRow(t) {
+  const metaCls = t.group === 'File Meta' ? ' class="file-meta-row"' : '';
+  let valueCls  = 'td-value';
+  let valueHtml = '';
+
+  if (typeof t.value === 'string' && t.value.startsWith('<binary')) {
+    valueCls  += ' binary';
+    valueHtml  = escHtml(t.value);
+  } else if (Array.isArray(t.value) && t.vr === 'SQ') {
+    valueCls  += ' seq';
+    valueHtml  = renderSequence(t.value);
+  } else if (Array.isArray(t.value)) {
+    valueHtml  = escHtml(t.value.join(' \\ '));
+  } else {
+    valueHtml  = escHtml(String(t.value ?? ''));
+  }
+
+  return `<tr${metaCls}>
+    <td class="td-tag">${t.tag}</td>
+    <td><span class="td-vr">${t.vr}</span></td>
+    <td class="td-name">${escHtml(t.name)}</td>
+    <td class="${valueCls}">${valueHtml}</td>
+  </tr>`;
+}
+
+function renderSequence(items) {
+  return items.map((item, i) => `
+    <div class="seq-item">
+      <div style="color:var(--muted);font-size:10px;margin-bottom:4px">Item ${i+1}</div>
+      ${item.map(sub => `
+        <div class="seq-sub">
+          <span class="td-tag">${sub.tag}</span>
+          <span class="td-vr" style="font-size:10px;color:var(--accent)">${sub.vr}</span>
+          <span style="color:var(--text);font-size:11px">${escHtml(sub.name)}</span>
+          <span class="td-value" style="font-size:11px">${escHtml(String(sub.value??''))}</span>
+        </div>`).join('')}
+    </div>`).join('');
+}
+
+// ── Config modal ──────────────────────────────────────────────────────────────
+
+function openConfig()  { document.getElementById('configModal').classList.add('open'); }
+function closeConfig() { document.getElementById('configModal').classList.remove('open'); }
+document.getElementById('configModal').addEventListener('click', e => {
+  if (e.target === e.currentTarget) closeConfig();
+});
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+
+function chip(label, val) {
+  return `<div class="meta-chip"><strong>${escHtml(val)}</strong> <span style="font-size:10px">${label}</span></div>`;
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function formatBytes(b) {
+  if (!b) return '0 B';
+  if (b < 1024)       return b + ' B';
+  if (b < 1024*1024)  return (b/1024).toFixed(1) + ' KB';
+  return (b/1024/1024).toFixed(1) + ' MB';
+}
+
+function formatDate(d) {
+  if (!d || d.length < 8) return d;
+  return `${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`;
+}
+</script>
+</body>
+</html>
